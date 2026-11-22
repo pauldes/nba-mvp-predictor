@@ -1,17 +1,22 @@
 import numpy
-from sklearn import compose, neural_network
+from sklearn import compose, ensemble, neural_network
+
+_ENSEMBLE_SIZE = 5
 
 
 def get_model():
-    return _get_regressor()
+    # A single small network is unstable across seeds: averaging several stabilizes predictions
+    return ensemble.VotingRegressor(
+        [(f"mlp_{seed}", _get_regressor(seed)) for seed in range(_ENSEMBLE_SIZE)]
+    )
 
 
-def _get_regressor():
+def _get_regressor(random_state=0):
     return neural_network.MLPRegressor(
         hidden_layer_sizes=8,
         learning_rate="adaptive",
         learning_rate_init=0.065,
-        random_state=0,
+        random_state=random_state,
     )
 
 

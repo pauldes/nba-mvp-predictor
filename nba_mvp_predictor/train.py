@@ -10,6 +10,7 @@ from nba_mvp_predictor import analyze, conf, load, logger, model, preprocess
 
 _MIN_TARGET_CORRELATION = 0.05
 _MAX_FEATURES_CORRELATION = 0.95
+_FIRST_SEASON_WITH_THREE_POINT_LINE = 1980
 
 
 def make_bronze_data():
@@ -84,6 +85,9 @@ def make_bronze_data():
         bronze[col] = bronze[col].fillna(False).astype(bool)
     for col in ["MVP_VOTES_SHARE"]:
         bronze[col] = bronze[col].fillna(0.0)
+    bronze = fill_stats_before_three_point_line(bronze)
+    # Games started are partly missing in 1974: most qualifying players started nearly every game they played
+    bronze["GS"] = bronze["GS"].fillna(bronze["G"])
     logger.info(
         f'MVPs found in data : {bronze[bronze["MVP_WINNER"] == True]["SEASON"].nunique()}'
     )
@@ -94,6 +98,25 @@ def make_bronze_data():
         compression=conf.data.bronze.compression,
         index=True,
     )
+
+
+def fill_stats_before_three_point_line(data):
+    """Before the 3-point line, every field goal was a 2: derive the missing shooting splits exactly."""
+    data = data.copy()
+    before = data["SEASON"] < _FIRST_SEASON_WITH_THREE_POINT_LINE
+    derived = {"3P%": 0.0, "3PAR_advanced": 0.0, "2P%": data["FG%"]}
+    for mode in ["per_game", "per_36min", "per_100poss"]:
+        derived[f"3P_{mode}"] = 0.0
+        derived[f"3PA_{mode}"] = 0.0
+        derived[f"2P_{mode}"] = data[f"FG_{mode}"]
+        derived[f"2PA_{mode}"] = data[f"FGA_{mode}"]
+        derived[f"EFG%_{mode}"] = data["FG%"]
+    for col, value in derived.items():
+        if col not in data.columns:
+            data[col] = numpy.nan
+        filled = data[col].fillna(value)
+        data.loc[before, col] = filled[before]
+    return data
 
 
 def make_silver_data():
@@ -164,6 +187,7 @@ def make_gold_data_and_train_model():
     # Include team ? Include already_won, won_last_year..? Include won_over_other_contenders.. ? Include has_top_performance ?
 
     corr_treshold = _MAX_FEATURES_CORRELATION
+    num_features = [f for f in num_features if data[f].notna().all()]
     num_features = list(
         analyze.get_columns_with_inter_correlations_under(
             data[num_features], corr_treshold
@@ -275,7 +299,7 @@ def make_gold_data_and_train_model():
         + selected_features_kendall
         + selected_features_spearman
     )
-    selected_features = list(set(selected_features))
+    selected_features = sorted(set(selected_features))
     logger.debug(f"Selected features : {len(selected_features)}")
 
     selected_features = [
