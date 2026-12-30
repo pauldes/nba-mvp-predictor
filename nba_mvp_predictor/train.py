@@ -126,20 +126,25 @@ def make_silver_data():
         f"Before filters: {len(data)} players - {len(data[data.MVP_CANDIDATE])} MVP candidates - {len(data[data.MVP_WINNER])} winners"
     )
     data_copy = data.copy()
-    # Apply filters
-    # 60% games played
-    # 28 minutes per game
-    # 2 FG attemptes
-    # Team ranked 8th in conference at least
+    # Apply filters (fine-tuned on historical data)
+    # No thresholds on "negative" stats (TOV and PF)
     for season in data.SEASON.unique():
         max_g = data[data.SEASON == season]["G"].max()
-        treshold = 0.6 * max_g
+        treshold = 0.66 * max_g
         data = data[
             (data.SEASON != season) | ((data.SEASON == season) & (data.G >= treshold))
         ]
-    data = data[data["FGA_per_game"] >= 2]
-    data = data[data["CONF_RANK"] <= 8]
-    data = data[data["MP"] >= 28.0]
+    data = data[data["MP"] > 29.1]
+    data = data[data["FGA_per_game"] > 8.1]
+    data = data[data["FTA_per_game"] > 2.5]
+    data = data[data["TRB_per_game"] > 2.8]
+    data = data[data["AST_per_game"] > 1.1]
+    data = data[data["STL_per_game"] > 0.5]
+    data = data[data["FG_per_game"] > 5.4]
+    data = data[data["2P_per_game"] > 3.5]
+    data = data[data["FT_per_game"] > 2.3]
+    data = data[data["EFG%_per_game"] > 0.45]
+    data = data[data["CONF_RANK"] <= 10]
 
     removed_players = data_copy.loc[~data_copy.index.isin(data.index)]
     removed_mvp_candidates = removed_players[removed_players.MVP_CANDIDATE]
