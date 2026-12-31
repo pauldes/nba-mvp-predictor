@@ -11,6 +11,24 @@ from nba_mvp_predictor import analyze, conf, load, logger, model, preprocess
 _MIN_TARGET_CORRELATION = 0.05
 _MAX_FEATURES_CORRELATION = 0.95
 _FIRST_SEASON_WITH_THREE_POINT_LINE = 1980
+_TOP_K = (3, 10)
+
+
+def _top_k_metrics(results):
+    """Per-season top-k quality, on the true top-k players.
+
+    ``truth_top{k}_mae``: mean absolute vote-share error over the true top-k rows.
+    ``recall@{k}``: share of the true top-k that appear in the model's predicted top-k.
+    """
+    true_top = results["TRUTH"].nlargest(max(_TOP_K)).index
+    pred_rank = results["PRED"].rank(ascending=False, method="min")
+    metrics = {}
+    for k in _TOP_K:
+        true_top_k = true_top[:k]
+        metrics[f"truth_top{k}_mae"] = results.loc[true_top_k, "AE"].mean()
+        in_pred_top_k = (pred_rank[true_top_k] <= k).sum()
+        metrics[f"recall@{k}"] = in_pred_top_k / k
+    return metrics
 
 
 def make_bronze_data():
@@ -217,11 +235,6 @@ def make_gold_data_and_train_model():
     selected_cat_features = list(cat_features)
     min_max_scaling = False  # else it's stdev
 
-    if min_max_scaling:
-        standardized_type = "min_max"
-    else:
-        standardized_type = "std"
-
     data_processed_features_only, data_raw = preprocess.scale_per_value_of(
         data,
         selected_cat_features,
@@ -255,13 +268,11 @@ def make_gold_data_and_train_model():
     )
     logger.debug(f"Current season : {current_season}")
     data = data[data.SEASON < current_season]
-    percent_test_seasons = 0.2
-    num_test_seasons = int(data.SEASON.nunique() * percent_test_seasons)
-    test_seasons = sorted(data.SEASON.unique())[-num_test_seasons:]
-    trainval_seasons = sorted(data.SEASON.unique())[:-num_test_seasons]
-    logger.debug(f"Test seasons : {test_seasons[0]} to {test_seasons[-1]}")
+    # First 80% of seasons train the cross-validation check; the rest stay out of it.
+    percent_trainval_seasons = 0.8
+    num_trainval_seasons = int(data.SEASON.nunique() * percent_trainval_seasons)
+    trainval_seasons = sorted(data.SEASON.unique())[:num_trainval_seasons]
     logger.debug(f"Trainval seasons : {trainval_seasons[0]} to {trainval_seasons[-1]}")
-    data_test = data[data.SEASON.isin(test_seasons)]
     data_trainval = data[data.SEASON.isin(trainval_seasons)]
     data_all = data.copy()
 
@@ -318,9 +329,6 @@ def make_gold_data_and_train_model():
     X_trainval = data_trainval[selected_features + selected_cat_features_numerized]
     y_trainval = data_trainval[target]
 
-    X_test = data_test[selected_features + selected_cat_features_numerized]
-    y_test = data_test[target]
-
     X_all = data_all[selected_features + selected_cat_features_numerized]
     y_all = data_all[target]
 
@@ -351,27 +359,7 @@ def make_gold_data_and_train_model():
         )
 
         train_MAEs = []
-        train_MSEs = []
-        train_MAXs = []
         val_MAEs = []
-        val_MSEs = []
-        val_MSLEs = []
-        val_MAXs = []
-
-        # End run if ened abnormally
-        # try:
-        #     mlflow.end_run()
-        # except Exception as e:
-        #     pass
-
-        # mlflow.start_run(experiment_id=1)
-
-        # mlflow.log_param("model", regressor_name)
-        # mlflow.log_param("non_default_params", non_default_params)
-        # mlflow.log_param("standardized_type", standardized_type)
-        # mlflow.log_param("num_features", len(selected_num_features))
-        # mlflow.log_param("cat_features", len(selected_cat_features))
-        # SMOGN (SMOTE for regression) ?
 
         for step, (train_index, val_index) in enumerate(
             splitter.split(X_trainval, y_trainval)
@@ -385,65 +373,15 @@ def make_gold_data_and_train_model():
             y_pred = regressor.predict(X_val)
             y_pred_train = regressor.predict(X_train)
             train_MAEs.append(metrics.mean_absolute_error(y_train, y_pred_train))
-            train_MSEs.append(metrics.mean_squared_error(y_train, y_pred_train))
-            train_MAXs.append(metrics.max_error(y_train, y_pred_train))
             val_MAEs.append(metrics.mean_absolute_error(y_val, y_pred))
-            val_MSEs.append(metrics.mean_squared_error(y_val, y_pred))
-            # val_MSLEs.append(metrics.mean_squared_log_error(y_val, y_pred))
-            val_MAXs.append(metrics.max_error(y_val, y_pred))
-            # mlflow.log_metric(key="val_MAE", value=metrics.mean_absolute_error(y_val, y_pred), step=step)
-            # mlflow.log_metric(key="val_MSE", value=metrics.mean_squared_error(y_val, y_pred), step=step)
-            # #mlflow.log_metric(key="val_MSLE", value=metrics.mean_squared_log_error(y_val, y_pred), step=step)
-            # mlflow.log_metric(key="train_MAE", value=metrics.mean_absolute_error(y_train, y_pred_train), step=step)
-            # mlflow.log_metric(key="train_MSE", value=metrics.mean_squared_error(y_train, y_pred_train), step=step)
-            # Add a MSE/MAE on MVP candidates
-            # Add a metrics on MVP or MVP top 3
-            # Clip predictions between 0.0 and 1.0 !
 
-        logger.debug("Training MAE: %f", numpy.mean(train_MAEs))
-        logger.debug("Training MSE: %f", numpy.mean(train_MSEs))
-        logger.debug("Training MaxAE: %f", numpy.mean(train_MAXs))
-        logger.debug("Validation MAE: %f", numpy.mean(val_MAEs))
-        logger.debug("Validation MSE: %f", numpy.mean(val_MSEs))
-        logger.debug("Validation MaxAE: %f", numpy.mean(val_MAXs))
-
-        # mlflow.end_run()
-
-    logger.debug("Performing test seasons analysis...")
-
-    """
-    regressor.fit(X_trainval, y_trainval)
-    y_pred_test = regressor.predict(X_test)
-    results = y_test.rename("TRUTH").to_frame()
-    results.loc[:, "PRED"] = y_pred_test
-    results.loc[:, "AE"] = (results["TRUTH"] - results["PRED"]).abs()
-    results = results.merge(data_test[["SEASON"]], left_index=True, right_index=True)
-    real_winners = data_test.sort_values(by=target, ascending=False).drop_duplicates(
-        subset=["SEASON"], keep="first"
-    )[["SEASON"]]
-    real_winners["True MVP"] = real_winners.index
-    real_winners = real_winners.set_index("SEASON", drop=True)
-    winners = results.sort_values(by="PRED", ascending=False).drop_duplicates(
-        subset=["SEASON"], keep="first"
-    )
-    winners["Pred. MVP"] = winners.index
-    winners = winners.set_index("SEASON", drop=True)
-    winners = winners.merge(real_winners, left_index=True, right_index=True)
-    winners.loc[:, "REAL_RANK"] = winners["Pred. MVP"].map(ranks_reference)
-    winners = winners.sort_index(ascending=True)
-    print(winners)
-    print(numpy.mean(results.AE))
-    print(results.AE.max())
-    print(numpy.mean(results.AE ** 2))
-    winners["Real MVP rank"] = 1
-    print("Pourcentage de MVP bien trouvé sur le jeu de test :")
-    print((winners["Pred. MVP"] == winners["True MVP"]).sum() / len(winners))
-    print("Rang réel moyen du MVP prédit:")
-    print((winners["REAL_RANK"]).mean())
-    """
+        logger.info("(CV) Training MAE: %.3f", numpy.mean(train_MAEs))
+        logger.info("(CV) Validation MAE: %.3f", numpy.mean(val_MAEs))
 
     logger.debug("Performing all season analysis...")
     all_winners = pandas.DataFrame()
+    top_k_metrics = []
+    all_season_ae = []
     for season in data_all.SEASON.unique():
         season_regressor = base.clone(regressor)
         logger.debug(f"Season {season}")
@@ -483,20 +421,35 @@ def make_gold_data_and_train_model():
         winners = winners.sort_index(ascending=True)
         all_winners = pandas.concat([all_winners, winners])
 
-    logger.debug("Mean absolute error: %f", numpy.mean(results.AE))
-    logger.debug("Max absolute error: %f", results.AE.max())
-    logger.debug("Mean squared error: %f", numpy.mean(results.AE**2))
+        top_k_metrics.append(_top_k_metrics(results))
+        all_season_ae.append(results["AE"])
+
+    global_mae = pandas.concat(all_season_ae).mean()
     all_winners["Real MVP rank"] = 1
     # To avoid extremely high values and skewed means, limit rank to 10
     all_winners["PRED_RANK"] = all_winners["PRED_RANK"].clip(upper=10)
     all_winners["REAL_RANK"] = all_winners["REAL_RANK"].clip(upper=10)
+    logger.info("(LOO) MAE: %.3f", global_mae)
     logger.info(
-        "Share of MVP correctly identified in test dataset : %f",
+        "(LOO) Share of MVP correctly identified: %.3f",
         (all_winners["Pred. MVP"] == all_winners["True MVP"]).sum() / len(all_winners),
     )
     logger.info(
-        "Average real rank of predicted MVPs: %f", (all_winners["REAL_RANK"]).mean()
+        "(LOO) Average real rank of predicted MVPs: %.3f",
+        (all_winners["REAL_RANK"]).mean(),
     )
+    top_k_mean = pandas.DataFrame(top_k_metrics).mean()
+    for k in _TOP_K:
+        logger.info(
+            "(LOO) True top %d MAE: %.3f",
+            k,
+            top_k_mean[f"truth_top{k}_mae"],
+        )
+        logger.info(
+            "(LOO) True top %d recall: %.3f",
+            k,
+            top_k_mean[f"recall@{k}"],
+        )
     all_winners["Pred. MVP"] = all_winners["Pred. MVP"].map(data_all["PLAYER"])
     all_winners["True MVP"] = all_winners["True MVP"].map(data_all["PLAYER"])
     all_winners.to_csv(
