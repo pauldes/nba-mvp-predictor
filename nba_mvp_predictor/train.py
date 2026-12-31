@@ -375,8 +375,8 @@ def make_gold_data_and_train_model():
             train_MAEs.append(metrics.mean_absolute_error(y_train, y_pred_train))
             val_MAEs.append(metrics.mean_absolute_error(y_val, y_pred))
 
-        logger.info("(CV) Training MAE: %.3f", numpy.mean(train_MAEs))
-        logger.info("(CV) Validation MAE: %.3f", numpy.mean(val_MAEs))
+        logger.info("%-42s: %.3f", "(CV) Training MAE", numpy.mean(train_MAEs))
+        logger.info("%-42s: %.3f", "(CV) Validation MAE", numpy.mean(val_MAEs))
 
     logger.debug("Performing all season analysis...")
     all_winners = pandas.DataFrame()
@@ -429,25 +429,31 @@ def make_gold_data_and_train_model():
     # To avoid extremely high values and skewed means, limit rank to 10
     all_winners["PRED_RANK"] = all_winners["PRED_RANK"].clip(upper=10)
     all_winners["REAL_RANK"] = all_winners["REAL_RANK"].clip(upper=10)
-    logger.info("(LOO) MAE: %.3f", global_mae)
     logger.info(
-        "(LOO) Share of MVP correctly identified: %.3f",
+        "%-42s: %.3f",
+        "(LOO) MAE",
+        global_mae,
+    )
+    logger.info(
+        "%-42s: %.3f",
+        "(LOO) Share of MVP correctly identified",
         (all_winners["Pred. MVP"] == all_winners["True MVP"]).sum() / len(all_winners),
     )
     logger.info(
-        "(LOO) Average real rank of predicted MVPs: %.3f",
+        "%-42s: %.3f",
+        "(LOO) Average real rank of predicted MVPs",
         (all_winners["REAL_RANK"]).mean(),
     )
     top_k_mean = pandas.DataFrame(top_k_metrics).mean()
     for k in _TOP_K:
         logger.info(
-            "(LOO) True top %d MAE: %.3f",
-            k,
+            "%-42s: %.3f",
+            f"(LOO) True top {k} MAE",
             top_k_mean[f"truth_top{k}_mae"],
         )
         logger.info(
-            "(LOO) True top %d recall: %.3f",
-            k,
+            "%-42s: %.3f",
+            f"(LOO) True top {k} recall",
             top_k_mean[f"recall@{k}"],
         )
     all_winners["Pred. MVP"] = all_winners["Pred. MVP"].map(data_all["PLAYER"])
