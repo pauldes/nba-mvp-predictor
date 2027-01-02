@@ -12,8 +12,6 @@ from nba_mvp_predictor import analytics, artifacts, conf, download, evaluate, lo
 PAGE_PREDICTIONS = "Current predictions"
 PAGE_EXPLICABILITY = "Explain predictions"
 PAGE_PERFORMANCE = "Model performance"
-CONFIDENCE_MODE_SOFTMAX = "Softmax-based"
-CONFIDENCE_MODE_SHARE = "Share-based"
 SEASON_END_DATE = date(year=2027, month=4, day=11)
 
 pandas.set_option("display.precision", 2)
@@ -177,8 +175,6 @@ def build_history():
 def prepare_history(
     stats,
     keep_top_n,
-    confidence_mode,
-    compute_probs_based_on_top_n,
     keep_last_days=None,
 ):
     keep_players = stats.sort_values(by=["date", "prediction"], ascending=False)[
@@ -188,16 +184,9 @@ def prepare_history(
         stats.loc[stats.date == date, "rank"] = stats.loc[
             stats.date == date, "prediction"
         ].rank(ascending=False)
-        if confidence_mode == CONFIDENCE_MODE_SOFTMAX:
-            stats.loc[stats.date == date, "chance"] = (
-                evaluate.softmax(stats[stats.date == date]["prediction"]) * 100
-            )
-            # stats.loc[dataset.rank <= compute_probs_based_on_top_n, "chance"] = evaluate.softmax(dataset[dataset.rank <= compute_probs_based_on_top_n]["prediction"]) * 100
-        else:
-            stats.loc[stats.date == date, "chance"] = (
-                evaluate.share(stats[stats.date == date]["prediction"]) * 100
-            )
-            # stats.loc[dataset.rank <= compute_probs_based_on_top_n, "chance"] = evaluate.share(dataset[dataset.rank <= compute_probs_based_on_top_n]["prediction"]) * 100
+        stats.loc[stats.date == date, "chance"] = (
+            evaluate.share(stats[stats.date == date]["prediction"]) * 100
+        )
     stats = stats[stats["player"].isin(keep_players)]
     stats = stats.fillna(0.0)
     if keep_last_days is not None:
@@ -487,14 +476,8 @@ def run():
 
         if navigation_page == PAGE_PREDICTIONS:
             if building_predictions_succeeded:
-                col1, col2 = st.columns(2)
-                col1.subheader("Predicted top 3")
-                col2.subheader("Prediction parameters")
-                confidence_mode = col2.radio(
-                    "Method used to estimate MVP probability",
-                    [CONFIDENCE_MODE_SHARE, CONFIDENCE_MODE_SOFTMAX],
-                )
-                compute_probs_based_on_top_n = col2.slider(
+                slider_col, _ = st.columns(2)
+                compute_probs_based_on_top_n = slider_col.slider(
                     "Number of players used to estimate probability",
                     min_value=3,
                     max_value=10,
@@ -502,30 +485,17 @@ def run():
                     step=1,
                     format="%d players",
                 )
-                if confidence_mode == CONFIDENCE_MODE_SOFTMAX:
-                    predictions.loc[
-                        predictions.PRED_RANK <= compute_probs_based_on_top_n,
-                        "MVP probability",
-                    ] = (
-                        evaluate.softmax(
-                            predictions[
-                                predictions.PRED_RANK <= compute_probs_based_on_top_n
-                            ]["PRED"]
-                        )
-                        * 100
+                predictions.loc[
+                    predictions.PRED_RANK <= compute_probs_based_on_top_n,
+                    "MVP probability",
+                ] = (
+                    evaluate.share(
+                        predictions[
+                            predictions.PRED_RANK <= compute_probs_based_on_top_n
+                        ]["PRED"]
                     )
-                else:
-                    predictions.loc[
-                        predictions.PRED_RANK <= compute_probs_based_on_top_n,
-                        "MVP probability",
-                    ] = (
-                        evaluate.share(
-                            predictions[
-                                predictions.PRED_RANK <= compute_probs_based_on_top_n
-                            ]["PRED"]
-                        )
-                        * 100
-                    )
+                    * 100
+                )
                 predictions.loc[
                     predictions.PRED_RANK > compute_probs_based_on_top_n,
                     "MVP probability",
@@ -540,9 +510,10 @@ def run():
                 top_3 = predictions["MVP probability"].head(3).to_dict()
                 emojis = ["🥇", "🥈", "🥉"]
 
+                st.subheader("Predicted top 3")
+                top_3_columns = st.columns(3)
                 for n, player_name in enumerate(top_3):
-                    title_level = "###" + n * "#"
-                    col1.markdown(f"""
+                    top_3_columns[n].markdown(f"""
                     ##### {emojis[n]} **{player_name}**
                     *{top_3[player_name]} probability to win MVP*
                     """)
@@ -633,8 +604,6 @@ def run():
                 prepared_history = prepare_history(
                     history,
                     keep_top_n,
-                    confidence_mode,
-                    compute_probs_based_on_top_n,
                     keep_last_days=num_past_days,
                 )
                 st.vega_lite_chart(
